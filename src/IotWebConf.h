@@ -635,6 +635,13 @@ public:
   void setAutoConnectOnBoot(bool value) { this->_autoConnectOnBoot = value; }
 
   /**
+   * When set, saved WiFi is retried while a client stays on the setup AP, once
+   * IOTWEBCONF_AP_CLIENT_RETRY_MS has passed and this returns false. Connection attempts move the
+   * radio between channels, so return true while a setup session is in use.
+   */
+  void setApBusyCallback(std::function<bool()> func) { this->_apBusyCallback = func; }
+
+  /**
    * By default IotWebConf will continue startup in WiFi mode, when no configuration request arrived
    * in AP mode. With this method holding the AP mode can be forced.
    * Further more, instant AP mode can forced even when we are currently in WiFi mode.
@@ -811,6 +818,8 @@ private:
   int _statusOnLevel = LOW;
   const char* _updatePath = nullptr;
   bool _forceDefaultPassword = false;
+  std::function<bool()> _apBusyCallback = nullptr;
+  unsigned long _apClientSinceMs = 0;
   bool _startupOffLine = false;
   bool _skipApStartup = false;
   bool _autoConnectOnBoot = (IOTWEBCONF_DEFAULT_AUTO_CONNECT != 0);

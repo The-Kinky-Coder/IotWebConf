@@ -37,6 +37,16 @@ static const char IOTWEBCONF_LOG_TAG[] = "IotWebConf";
 
 // -- Number of retry attempts for transient WiFi connection failures
 // (e.g. WL_IDLE_STATUS, WL_DISCONNECTED) before giving up.
+// -- Extra time to wait for DHCP once associated, before giving up the association.
+#ifndef IOTWEBCONF_DHCP_WAIT_MS
+# define IOTWEBCONF_DHCP_WAIT_MS 90000
+#endif
+
+// -- How long a client may sit on the setup AP before saved WiFi is tried again alongside it.
+#ifndef IOTWEBCONF_AP_CLIENT_RETRY_MS
+# define IOTWEBCONF_AP_CLIENT_RETRY_MS 600000
+#endif
+
 #ifndef IOTWEBCONF_WIFI_RETRY_COUNT
 # define IOTWEBCONF_WIFI_RETRY_COUNT 3
 #endif

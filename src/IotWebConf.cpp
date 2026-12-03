@@ -764,7 +764,10 @@ void IotWebConf::stateChanged(NetworkState oldState, NetworkState newState)
       // setupAp() no longer sets the WiFi mode itself -- set it here so a keep-alive AP (e.g. a
       // forced AP surviving a failed connection attempt) stays in AP_STA instead of being forced
       // back to pure AP, matching the pattern the Connecting case below already uses.
-      WiFi.mode(_apActiveBeforeConnect ? WIFI_AP_STA : WIFI_AP);
+      if (!WiFi.mode(_apActiveBeforeConnect ? WIFI_AP_STA : WIFI_AP))
+      {
+        ESP_LOGE(IOTWEBCONF_LOG_TAG, "WiFi.mode failed entering AP mode");
+      }
       setupAp();
       if (this->_updateServerSetupFunction != nullptr)
       {
@@ -843,7 +846,10 @@ void IotWebConf::stateChanged(NetworkState oldState, NetworkState newState)
       WiFi.hostname(this->_thingName);
 #elif defined(ESP32)
       WiFi.setHostname(this->_thingName);
-      WiFi.mode(_apActiveBeforeConnect ? WIFI_AP_STA : WIFI_STA);
+      if (!WiFi.mode(_apActiveBeforeConnect ? WIFI_AP_STA : WIFI_STA))
+      {
+        ESP_LOGE(IOTWEBCONF_LOG_TAG, "WiFi.mode failed entering Connecting");
+      }
       // Disable the ESP32 auto-reconnect so it never races IotWebConf's state
       // machine. Without this, the driver starts reconnecting to the last AP
       // the instant WiFi drops — before IotWebConf's doLoop() fires —
@@ -901,7 +907,11 @@ void IotWebConf::checkApTimeout()
   if ( !mustStayInApMode() )
   {
     // -- Only move on, when we have a valid WifF and AP configured.
-    if ((this->_apConnectionState == Disconnected) ||
+    const bool clientRetryDue = (this->_apConnectionState == HasConnection) &&
+        (this->_apBusyCallback != nullptr) &&
+        ((millis() - this->_apClientSinceMs) >= IOTWEBCONF_AP_CLIENT_RETRY_MS) &&
+        !this->_apBusyCallback();
+    if ((this->_apConnectionState == Disconnected) || clientRetryDue ||
         (((millis() - this->_apStartTimeMs) > this->_apTimeoutMs) &&
          (this->_apConnectionState != HasConnection)))
     {
@@ -938,6 +948,7 @@ void IotWebConf::checkConnection()
       (WiFi.softAPgetStationNum() > 0))
   {
     this->_apConnectionState = HasConnection;
+    this->_apClientSinceMs = millis();
     IOTWEBCONF_DEBUG_LINE(F("Connection to AP."));
   }
   else if (
@@ -960,6 +971,14 @@ bool IotWebConf::checkWifiConnection()
   
   if (currentStatus != WL_CONNECTED)
   {
+#ifdef ESP32
+    // Associated and waiting for an address: tearing the link down cannot help DHCP arrive.
+    if ((currentStatus == WL_IDLE_STATUS) && WiFi.STA.connected() &&
+        ((millis() - this->_wifiConnectionStart) <= (this->_wifiConnectionTimeoutMs + IOTWEBCONF_DHCP_WAIT_MS)))
+    {
+      return false;
+    }
+#endif
     if ((millis() - this->_wifiConnectionStart) > this->_wifiConnectionTimeoutMs)
     {
       // -- Connection timeout reached, check if we should retry
@@ -991,7 +1010,14 @@ bool IotWebConf::checkWifiConnection()
 #endif
 
         this->_wifiConnectionStart = millis();
-        WiFi.begin(this->_wifiAuthInfo.ssid, this->_wifiAuthInfo.password);
+#ifdef ESP32
+        // WiFi.disconnect(true) above destroyed the netif, and with it the IPv6 request.
+        WiFi.enableIPv6();
+#endif
+        if (WiFi.begin(this->_wifiAuthInfo.ssid, this->_wifiAuthInfo.password) == WL_CONNECT_FAILED)
+        {
+          ESP_LOGE(IOTWEBCONF_LOG_TAG, "WiFi.begin failed on retry");
+        }
       }
       else
       {
