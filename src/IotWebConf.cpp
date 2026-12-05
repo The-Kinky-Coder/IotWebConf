@@ -710,14 +710,19 @@ void IotWebConf::changeState(NetworkState newState)
 }
 
 /**
- * Cleanly stopping mDNS after network failure.
+ * Stop mDNS before the STA interface is torn down. Called only on the paths that destroy it
+ * (WiFi.disconnect(true) / WIFI_OFF): mDNS caches the interface pointer and would keep using
+ * the freed one. An AP drop (OnLine -> Connecting) keeps the interface, and mDNS handles the
+ * disconnect and the next GOT_IP itself, so it is left running there.
  */
 void IotWebConf::endMDns(NetworkState oldState)
 {
+  (void)oldState;
 #ifdef IOTWEBCONF_CONFIG_USE_MDNS
-  if (oldState == OnLine)
+  if (_mdnsActive)
   {
     MDNS.end();
+    _mdnsActive = false;
     IOTWEBCONF_DEBUG_LINE(F("Deactivated mDNS until reconnected to WiFi."));
   }
 #endif
@@ -826,7 +831,6 @@ void IotWebConf::stateChanged(NetworkState oldState, NetworkState newState)
         // We've skipped AP mode, so update server needs to be set up now.
         this->_updateServerSetupFunction(this->_updatePath);
       }
-      endMDns(oldState);
       this->blinkInternal(1000, 500);
 #ifdef IOTWEBCONF_DEBUG_TO_SERIAL
 # ifdef IOTWEBCONF_DEBUG_PWD_TO_SERIAL
@@ -871,8 +875,12 @@ void IotWebConf::stateChanged(NetworkState oldState, NetworkState newState)
     case OnLine:
       // -- Initialize mdns after network connection
 #ifdef IOTWEBCONF_CONFIG_USE_MDNS
-      MDNS.begin(this->_thingName);
-      MDNS.addService("http", "tcp", IOTWEBCONF_CONFIG_USE_MDNS);
+      if (!_mdnsActive)
+      {
+        MDNS.begin(this->_thingName);
+        MDNS.addService("http", "tcp", IOTWEBCONF_CONFIG_USE_MDNS);
+        _mdnsActive = true;
+      }
 # ifdef IOTWEBCONF_DEBUG_TO_SERIAL
       ESP_LOGI(IOTWEBCONF_LOG_TAG, "Active mDNS services: %d", MDNS.queryService("http", "tcp"));
 # endif
@@ -994,6 +1002,7 @@ bool IotWebConf::checkWifiConnection()
       {
         if (this->_wifiRetryWaitUntilMs == 0)
         {
+          endMDns(this->_state);
           WiFi.disconnect(true);
           this->_wifiRetryWaitUntilMs = millis() + IOTWEBCONF_WIFI_RETRY_DELAY_MS;
         }
@@ -1032,7 +1041,8 @@ bool IotWebConf::checkWifiConnection()
           ESP_LOGI(IOTWEBCONF_LOG_TAG, "Permanent WiFi error (status=%d) - giving up.", (int)currentStatus);
 #endif
         }
-        
+
+        endMDns(this->_state);
         WiFi.disconnect(true);
         WifiAuthInfo* newWifiAuthInfo = _wifiConnectionFailureHandler();
         if (newWifiAuthInfo != nullptr)
@@ -1190,6 +1200,7 @@ void IotWebConf::setupAp()
 void IotWebConf::stopAp()
 {
   WiFi.softAPdisconnect(true);
+  endMDns(this->_state);
   WiFi.mode(WIFI_OFF);
 }
 
@@ -1213,7 +1224,12 @@ void IotWebConf::closeAp()
   this->stopApInterface();
   this->setApKeepAlive(false);
   this->_apGraceShutdownTime = 0;
-  WiFi.mode((this->_state == OnLine || this->_state == Connecting) ? WIFI_STA : WIFI_OFF);
+  const bool staStays = (this->_state == OnLine || this->_state == Connecting);
+  if (!staStays)
+  {
+    endMDns(this->_state);
+  }
+  WiFi.mode(staStays ? WIFI_STA : WIFI_OFF);
 }
 
 ////////////////////////////////////////////////////////////////////

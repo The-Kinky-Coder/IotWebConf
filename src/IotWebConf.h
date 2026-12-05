@@ -930,6 +930,7 @@ private:
   // field that used to be written from three independent places behind one call site).
   void setApKeepAlive(bool keepAlive);
   void endMDns(NetworkState oldState);
+  bool _mdnsActive = false;
 
   static bool connectAp(const char* apName, const char* password);
   static void connectWifi(const char* ssid, const char* password);
